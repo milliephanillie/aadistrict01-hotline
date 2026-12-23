@@ -3,6 +3,7 @@ import speakerSchedule from "./speakers.json";
 
 const TIMEZONE = schedule.timezone || "America/Chicago";
 const FORWARD_KEY = "forward_number";
+const SCHEDULE_MODE = "schedule";
 const SHIFT_HOUR = 17; // 5:00 PM Central
 
 const TWILIO_NUMBER = "+19204322600";
@@ -445,7 +446,7 @@ async function updateForwardFromSchedule(env) {
 
   await env.HOTLINE_KV.put(
     FORWARD_KEY,
-    phone
+    SCHEDULE_MODE
   );
 
   console.log(
@@ -462,9 +463,9 @@ async function getForwardNumber(env) {
     await env.HOTLINE_KV.get(FORWARD_KEY);
 
   const forwardNumber = normalizePhoneNumber(
-    storedNumber ||
-    env.DEFAULT_FORWARD_NUMBER ||
-    ""
+    storedNumber === SCHEDULE_MODE
+      ? (getCurrentAndNextVolunteer().current?.phone || env.DEFAULT_FORWARD_NUMBER || "")
+      : (storedNumber || env.DEFAULT_FORWARD_NUMBER || "")
   );
 
   if (!isValidNorthAmericanPhone(forwardNumber)) {
@@ -558,6 +559,8 @@ async function handleInitial({
         Press 2 to hear who is currently on call
         and who will be next at the next shift start.
 
+        Press 3 to restore forwarding to the currently scheduled volunteer.
+
         Press 9 to temporarily change the number
         that hotline calls are forwarded to.
       </Say>
@@ -618,6 +621,27 @@ async function handleMenu({
         /menu
       </Redirect>
     `);
+  }
+
+  if (digits === "3") {
+    const { current } = getCurrentAndNextVolunteer();
+    const scheduledPhone = normalizePhoneNumber(current?.phone || "");
+
+    if (!isValidNorthAmericanPhone(scheduledPhone)) {
+      return twimlResponse(
+        '<Say voice="Polly.Joanna">No valid volunteer is currently scheduled. The forwarding number has not changed.</Say>' +
+        adminGreetingXml(forwardNumber)
+      );
+    }
+
+    // Clear the temporary override without creating a new shift or changing
+    // its original end time. Resolve the normal roster on every future call.
+    await env.HOTLINE_KV.put(FORWARD_KEY, SCHEDULE_MODE);
+
+    return twimlResponse(
+      '<Say voice="Polly.Joanna">Forwarding has been restored to the currently scheduled volunteer. Their regular shift will end at its usual time.</Say>' +
+      adminGreetingXml(scheduledPhone)
+    );
   }
 
   if (digits === "9") {

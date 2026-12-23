@@ -14,12 +14,12 @@ const forward = '+15555550100';
 const admin = '+19203624832';
 const caller = '+15555550101';
 const env = { HOTLINE_KV: { get: async () => forward, put: async () => { throw new Error('Unexpected write'); } }, DEFAULT_FORWARD_NUMBER: forward };
-async function voice(from, path = '/', digits = '') {
+async function voice(from, path = '/', digits = '', bindings = env) {
   const req = new Request('https://hotline.example' + path, {
     method: 'POST',
     body: new URLSearchParams({ From: from, Digits: digits }),
   });
-  const response = await worker.fetch(req, env, {});
+  const response = await worker.fetch(req, bindings, {});
   assert.equal(response.status, 200);
   const xml = await response.text();
   assert.match(xml, /<Response>/);
@@ -62,4 +62,26 @@ test('public callers retain full recording even on direct shortcut request', asy
 test('admin menu options 2 and 9 still work', async () => {
   assert.match(await voice(admin, '/menu', '2'), /current volunteer on call/);
   assert.match(await voice(admin, '/menu', '9'), /action="\/admin-set-number"/);
+});
+
+test('option 3 restores schedule mode and subsequent calls follow original 5 PM Central handoff', async (t) => {
+  const roster = JSON.parse(await readFile(new URL('schedule.json', workerFile), 'utf8'));
+  const tue = roster.days.find(d => d.key === 'tuesday').callers[3].phone;
+  const wed = roster.days.find(d => d.key === 'wednesday').callers[3].phone;
+  const kv = new Map([['forward_number', forward]]);
+  const bindings = { HOTLINE_KV: { get: async (k) => kv.get(k), put: async (k, v) => kv.set(k, v) }, DEFAULT_FORWARD_NUMBER: forward };
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-23T22:59:00Z') });
+  // A public caller cannot remove the temporary override.
+  assert.match(await voice(caller, '/menu', '3', bindings), /<Play>/);
+  assert.equal(kv.get('forward_number'), forward);
+  // Admin restores existing roster and confirms correct scheduled volunteer.
+  const xml = await voice(admin, '/menu', '3', bindings);
+  assert.match(xml, /Forwarding has been restored/);
+  assert.ok(xml.includes('<Number>' + tue + '</Number>'));
+  assert.equal(kv.get('forward_number'), 'schedule');
+  assert.ok((await voice(caller, '/', '', bindings)).includes('<Number>' + tue + '</Number>'));
+  // At the original shift boundary routing changes without another admin action.
+  t.mock.timers.setTime(new Date('2026-12-23T23:00:00Z').getTime());
+  assert.ok((await voice(caller, '/', '', bindings)).includes('<Number>' + wed + '</Number>'));
+  assert.equal(kv.get('forward_number'), 'schedule');
 });
