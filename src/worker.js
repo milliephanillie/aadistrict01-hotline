@@ -11,7 +11,8 @@ const ADMIN_NUMBERS = [
   "+12066058551",
   "+19206199200",
   "+19202659049",
-  "+19204618486"
+  "+19204618486",
+  "+19203624832"
 ];
 
 const GREETING_AUDIO_URL =
@@ -99,6 +100,10 @@ export default {
       }
 
       const isAdmin = ADMIN_NUMBERS.includes(from);
+
+      if (pathname === "/skip-greeting") {
+        return handleGreetingInput({ isAdmin, digits, env });
+      }
 
       if (pathname === "/menu") {
         return handleMenu({
@@ -475,13 +480,11 @@ function isValidNorthAmericanPhone(phone) {
   return /^\+1\d{10}$/.test(phone);
 }
 
-function publicHotlineXml(forwardNumber) {
+function directForwardXml(forwardNumber) {
   const safeForwardNumber =
     escapeXml(forwardNumber);
 
   return `
-    <Play>${escapeXml(GREETING_AUDIO_URL)}</Play>
-    <Pause length="1"/>
     <Dial
       callerId="${escapeXml(TWILIO_NUMBER)}"
       answerOnBridge="true"
@@ -490,6 +493,34 @@ function publicHotlineXml(forwardNumber) {
       <Number>${safeForwardNumber}</Number>
     </Dial>
   `;
+}
+
+function publicHotlineXml(forwardNumber) {
+  return `
+    <Play>${escapeXml(GREETING_AUDIO_URL)}</Play>
+    <Pause length="1"/>
+    ${directForwardXml(forwardNumber)}
+  `;
+}
+
+// Keep the admin menu separate: only the greeting can be skipped.
+function adminGreetingXml(forwardNumber) {
+  return `
+    <Gather input="dtmf" numDigits="1" finishOnKey=""
+      action="/skip-greeting" method="POST" timeout="1">
+      <Play>${escapeXml(GREETING_AUDIO_URL)}</Play>
+    </Gather>
+    ${directForwardXml(forwardNumber)}
+  `;
+}
+
+async function handleGreetingInput({ isAdmin, digits, env }) {
+  const forwardNumber = await getForwardNumber(env);
+  return twimlResponse(
+    isAdmin && digits === "1"
+      ? directForwardXml(forwardNumber)
+      : publicHotlineXml(forwardNumber)
+  );
 }
 
 /* =========================================================
@@ -532,7 +563,7 @@ async function handleInitial({
       </Say>
     </Gather>
 
-    ${publicHotlineXml(forwardNumber)}
+    ${adminGreetingXml(forwardNumber)}
   `);
 }
 
@@ -556,7 +587,7 @@ async function handleMenu({
 
   if (digits === "1") {
     return twimlResponse(
-      publicHotlineXml(forwardNumber)
+      adminGreetingXml(forwardNumber)
     );
   }
 
@@ -612,12 +643,12 @@ async function handleMenu({
         forwarding number.
       </Say>
 
-      ${publicHotlineXml(forwardNumber)}
+      ${adminGreetingXml(forwardNumber)}
     `);
   }
 
   return twimlResponse(
-    publicHotlineXml(forwardNumber)
+    adminGreetingXml(forwardNumber)
   );
 }
 
@@ -653,7 +684,7 @@ async function handleAdminSetNumber({
         The existing forwarding number will remain active.
       </Say>
 
-      ${publicHotlineXml(
+      ${adminGreetingXml(
         existingForwardNumber
       )}
     `);
