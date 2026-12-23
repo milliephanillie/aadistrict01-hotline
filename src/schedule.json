@@ -16,7 +16,7 @@
       "key": "monday",
       "name": "Monday - There Is a Solution",
       "callers": [
-        { "slot": 1, "name": "Bruce K", "phone": "+19204957250", "email": "bruce.knaus@gmail.com" },
+        { "slot": 1, "name": "Philip R", "phone": "+12066058551", "email": "philiparudy@gmail.com" },
         { "slot": 2, "name": "Mark W",  "phone": "+19202659049", "email": "mwenck57@gmail.com" },
         { "slot": 3, "name": "Jerry",   "phone": "+19205443345", "email": "futurefloorsgreenbay@gmail.com" },
         { "slot": 4, "name": "Mike H",  "phone": "+19202179712", "email": "greatlakestrout@gmail.com" },
@@ -30,7 +30,7 @@
         { "slot": 1, "name": "John G",   "phone": "+19206062480", "email": "dbgira@aol.com" },
         { "slot": 2, "name": "Jack A",   "phone": "+19206421121", "email": "Jackkono@aol.com" },
         { "slot": 3, "name": "Marian K", "phone": "+19203665950", "email": "mariankovach@new.rr.com" },
-        { "slot": 4, "name": "Bruce K",  "phone": "+19204957250", "email": "bruce.knaus@gmail.com" },
+        { "slot": 4, "name": "Philip R",  "phone": "+12066058551", "email": "philiparudy@gmail.com" },
         { "slot": 5, "name": "Monty J",  "phone": "+19206094581", "email": "mjingb68@gmail.com" }
       ]
     },
