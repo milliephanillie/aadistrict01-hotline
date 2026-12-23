@@ -199,63 +199,71 @@ function normalizePhoneNumber(phone) {
    SHIFT CALCULATION
    ========================================================= */
 
-function getLocalNow() {
-  return new Date(
-    new Date().toLocaleString("en-US", {
-      timeZone: TIMEZONE
-    })
+// Read the actual instant in the schedule's time zone, then represent its
+// wall-clock fields in a synthetic UTC Date. Do not format/parse a localized
+// string or use host-local methods: the latter can normalize skipped DST hours.
+const civilFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: TIMEZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23"
+});
+
+function getLocalNow(instant = new Date()) {
+  const fields = Object.fromEntries(
+    civilFormatter.formatToParts(instant)
+      .filter(part => part.type !== "literal")
+      .map(part => [part.type, Number(part.value)])
   );
+  return new Date(Date.UTC(
+    fields.year, fields.month - 1, fields.day,
+    fields.hour, fields.minute, fields.second
+  ));
 }
 
-function getCurrentShiftDate() {
-  const now = getLocalNow();
+// This date labels the roster day starting at 5 PM, while its UTC clock
+// fields carry the current Central wall time for evaluating split shifts.
+function getCurrentShiftDate(now = getLocalNow()) {
   const currentShiftDate = new Date(now);
-
-  if (now.getHours() < SHIFT_HOUR) {
-    currentShiftDate.setDate(
-      currentShiftDate.getDate() - 1
-    );
+  if (now.getUTCHours() < SHIFT_HOUR) {
+    currentShiftDate.setUTCDate(currentShiftDate.getUTCDate() - 1);
   }
-
   return currentShiftDate;
 }
 
-function getNextShiftDate() {
-  const now = getLocalNow();
-  const nextShiftDate = new Date(now);
+function getNextShiftDate(now = getLocalNow()) {
+  const currentShiftDate = getCurrentShiftDate(now);
+  const currentEntry = getWeekEntryForDate(currentShiftDate);
+  const shiftStart = SHIFT_HOUR * 60;
+  const offsetFromStart = minutes => (minutes - shiftStart + 1440) % 1440;
+  const nowOffset = offsetFromStart(
+    now.getUTCHours() * 60 + now.getUTCMinutes()
+  );
 
-  if (now.getHours() < SHIFT_HOUR) {
-    nextShiftDate.setHours(
-      SHIFT_HOUR,
-      0,
-      0,
-      0
-    );
+  // A roster day may contain a second shift at 5 AM on the next civil day.
+  // Keep the roster-day label until the 5 PM handoff.
+  const laterStart = (currentEntry?.shifts || [])
+    .map(shift => parseTimeToMinutes(shift.start))
+    .filter(minutes => Number.isFinite(minutes) &&
+      offsetFromStart(minutes) > nowOffset)
+    .sort((a, b) => offsetFromStart(a) - offsetFromStart(b))[0];
+  const nextShiftDate = new Date(currentShiftDate);
+  if (laterStart !== undefined) {
+    nextShiftDate.setUTCHours(Math.floor(laterStart / 60), laterStart % 60, 0, 0);
   } else {
-    nextShiftDate.setDate(
-      nextShiftDate.getDate() + 1
-    );
-
-    nextShiftDate.setHours(
-      SHIFT_HOUR,
-      0,
-      0,
-      0
-    );
+    nextShiftDate.setUTCDate(nextShiftDate.getUTCDate() + 1);
+    nextShiftDate.setUTCHours(SHIFT_HOUR, 0, 0, 0);
   }
-
   return nextShiftDate;
 }
 
-function getLocalDateKey(date = new Date()) {
-  const formatter = new Intl.DateTimeFormat("en-CA", {
-    timeZone: TIMEZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  });
-
-  return formatter.format(date);
+// Accept a real instant, not a synthetic civil Date.
+function getLocalDateKey(instant = new Date()) {
+  return getLocalNow(instant).toISOString().slice(0, 10);
 }
 
 function formatSpeakerDate(dateString) {
@@ -293,7 +301,7 @@ function formatSpeakerDate(dateString) {
 }
 
 function getUpcomingSpeakers(limit = 5) {
-  const todayKey = getLocalDateKey(getLocalNow());
+  const todayKey = getLocalDateKey();
   const entries = Array.isArray(speakerSchedule.speakers)
     ? speakerSchedule.speakers
     : [];
@@ -321,12 +329,9 @@ function getSpeakersResponse() {
   ].join("\n");
 }
 
-function getVolunteerForDate(date) {
-  const weekdayKey = date
-    .toLocaleString("en-US", {
-      weekday: "long"
-    })
-    .toLowerCase();
+function getWeekEntryForDate(date) {
+  const weekdayKey = ["sunday", "monday", "tuesday", "wednesday",
+    "thursday", "friday", "saturday"][date.getUTCDay()];
 
   const daySchedule = schedule.days.find(
     day => day.key === weekdayKey
@@ -341,7 +346,7 @@ function getVolunteerForDate(date) {
   }
 
   const weekIndex = Math.floor(
-    (date.getDate() - 1) / 7
+    (date.getUTCDate() - 1) / 7
   );
 
   const weekEntry =
@@ -350,10 +355,11 @@ function getVolunteerForDate(date) {
       daySchedule.callers.length - 1
     ];
 
-  return resolveShiftVolunteer(
-    weekEntry,
-    date
-  );
+  return weekEntry;
+}
+
+function getVolunteerForDate(date) {
+  return resolveShiftVolunteer(getWeekEntryForDate(date), date);
 }
 
 /*
@@ -381,7 +387,7 @@ function resolveShiftVolunteer(weekEntry, date) {
 
 function isWithinShift(date, shift) {
   const currentMinutes =
-    date.getHours() * 60 + date.getMinutes();
+    date.getUTCHours() * 60 + date.getUTCMinutes();
   const startMinutes = parseTimeToMinutes(shift.start);
   const endMinutes = parseTimeToMinutes(shift.end);
 
@@ -411,12 +417,11 @@ function parseTimeToMinutes(timeString) {
   return hours * 60 + minutes;
 }
 
-function getCurrentAndNextVolunteer() {
-  const currentShiftDate =
-    getCurrentShiftDate();
-
-  const nextShiftDate =
-    getNextShiftDate();
+function getCurrentAndNextVolunteer(instant = new Date()) {
+  // Use a single clock snapshot across both lookups.
+  const now = getLocalNow(instant);
+  const currentShiftDate = getCurrentShiftDate(now);
+  const nextShiftDate = getNextShiftDate(now);
 
   return {
     current: getVolunteerForDate(
